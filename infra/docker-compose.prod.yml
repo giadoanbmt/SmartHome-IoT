@@ -1,0 +1,91 @@
+# Production stack for a single VPS: Caddy (HTTPS + frontend + /api proxy), backend, Mosquitto (MQTTS 8883), Postgres.
+# Usage: cd infra && docker compose -f docker-compose.prod.yml up -d --build   (needs infra/.env, see README)
+name: smarthome-prod
+
+services:
+  caddy:
+    build: ../frontend
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in infra/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in infra/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data   # certificates; also read by mosquitto
+      - caddy_config:/config
+    depends_on:
+      - backend
+
+  backend:
+    build: ../backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      MQTT_HOST: mosquitto
+      MQTT_PORT: "1883"
+      MQTT_BACKEND_USER: ${MQTT_BACKEND_USER}
+      MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in infra/.env}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-720}
+      CORS_ORIGINS: '["https://${DOMAIN}"]'
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      ALERT_COOLDOWN_S: ${ALERT_COOLDOWN_S:-300}
+      TIMEZONE: ${TIMEZONE:-Asia/Ho_Chi_Minh}
+      RETENTION_ENABLED: ${RETENTION_ENABLED:-true}
+      RETENTION_INTERVAL_S: ${RETENTION_INTERVAL_S:-3600}
+      RETENTION_READINGS_DAYS: ${RETENTION_READINGS_DAYS:-30}
+      RETENTION_HOURLY_DAYS: ${RETENTION_HOURLY_DAYS:-365}
+      RETENTION_EVENTS_DAYS: ${RETENTION_EVENTS_DAYS:-90}
+      LOGIN_MAX_FAILURES_USER: ${LOGIN_MAX_FAILURES_USER:-5}
+      LOGIN_MAX_FAILURES_IP: ${LOGIN_MAX_FAILURES_IP:-20}
+      LOGIN_WINDOW_S: ${LOGIN_WINDOW_S:-900}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in infra/.env}
+      MQTT_BACKEND_USER: ${MQTT_BACKEND_USER}
+      MQTT_BACKEND_PASSWORD: ${MQTT_BACKEND_PASSWORD}
+      MQTT_DEVICE_USER: ${MQTT_DEVICE_USER}
+      MQTT_DEVICE_PASSWORD: ${MQTT_DEVICE_PASSWORD}
+    ports:
+      - "8883:8883"   # MQTTS only; plain 1883 stays on the internal network
+    volumes:
+      - ./mosquitto/mosquitto.prod.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro   # split per listener by entrypoint.prod.sh
+      - ./mosquitto/entrypoint.prod.sh:/mosquitto/config/entrypoint.sh:ro
+      - mosquitto_data:/mosquitto/data
+      - caddy_data:/caddy-data:ro
+    depends_on:
+      - caddy
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  caddy_data:
+  caddy_config:
+  mosquitto_data:
+  pg_data:

@@ -1,0 +1,18 @@
+.env
+*.env
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+.pio/
+.vscode/
+.DS_Store
+firmware/include/secrets.h
+
+# Local environment files (including backend/.env.testing)
+.env.*
+!.env.example
+!.env.*.example

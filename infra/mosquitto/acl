@@ -1,0 +1,12 @@
+# Backend: full access to the home tree
+user backend
+topic readwrite home/#
+
+# Device (username = device_id): may only publish its own uplink topics and read its own commands/config
+pattern write home/%u/telemetry
+pattern write home/%u/state
+pattern write home/%u/event
+pattern write home/%u/ack
+pattern write home/%u/status
+pattern read home/%u/cmd/#
+pattern read home/%u/config

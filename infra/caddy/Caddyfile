@@ -1,0 +1,33 @@
+# Production reverse proxy. {$DOMAIN} and {$ACME_EMAIL} come from the compose environment.
+{
+	email {$ACME_EMAIL}
+	# Pin Let's Encrypt as the only issuer (no ZeroSSL fallback): infra/mosquitto/entrypoint.prod.sh reads the
+	# certificate from caddy/certificates/acme-v02.api.letsencrypt.org-directory/, which depends on this.
+	cert_issuer acme {
+		dir https://acme-v02.api.letsencrypt.org/directory
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# REST + WebSocket (/api/ws): Caddy proxies WebSocket upgrades automatically.
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	# Built Vue app (SPA: unknown paths fall back to index.html)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}
